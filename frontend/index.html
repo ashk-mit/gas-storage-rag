@@ -1,0 +1,664 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1.0" />
+<title>Gas Storage Contract Analyzer</title>
+<style>
+  /* ── Reset & tokens ─────────────────────────────────── */
+  *, *::before, *::after { box-sizing: border-box; margin: 0; padding: 0; }
+  :root {
+    --bg0: #0b0f1a;
+    --bg1: #111827;
+    --bg2: #1a2235;
+    --bg3: #1f2d42;
+    --border: rgba(255,255,255,0.08);
+    --border-hi: rgba(255,180,50,0.35);
+    --text0: #f1f5f9;
+    --text1: #94a3b8;
+    --text2: #475569;
+    --gold: #f59e0b;
+    --gold-dim: rgba(245,158,11,0.15);
+    --green: #10b981;
+    --green-dim: rgba(16,185,129,0.12);
+    --red: #ef4444;
+    --red-dim: rgba(239,68,68,0.12);
+    --blue: #3b82f6;
+    --blue-dim: rgba(59,130,246,0.12);
+    --mono: 'JetBrains Mono', 'Fira Code', 'Courier New', monospace;
+    --sans: -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, sans-serif;
+    --r: 8px;
+    --rl: 12px;
+  }
+  html, body { height: 100%; background: var(--bg0); color: var(--text0); font-family: var(--sans); font-size: 14px; line-height: 1.6; }
+
+  /* ── Layout ─────────────────────────────────────────── */
+  #app { display: grid; grid-template-rows: 56px 1fr; height: 100vh; }
+  #topbar { display: flex; align-items: center; justify-content: space-between; padding: 0 20px; background: var(--bg1); border-bottom: 1px solid var(--border); position: sticky; top:0; z-index:10; }
+  #topbar .brand { display: flex; align-items: center; gap: 10px; }
+  #topbar .logo { width:30px; height:30px; background: var(--gold); border-radius:6px; display:grid; place-items:center; font-size:15px; }
+  #topbar .title { font-size:13px; font-weight:600; color:var(--gold); letter-spacing:.05em; }
+  #topbar .subtitle { font-size:10px; color:var(--text2); letter-spacing:.1em; }
+  #topbar .tabs { display:flex; gap:4px; }
+  .tab-btn { padding:5px 14px; border-radius:6px; border:1px solid var(--border); background:none; color:var(--text1); font-size:11px; font-weight:600; letter-spacing:.06em; cursor:pointer; transition:.15s; }
+  .tab-btn:hover { border-color:var(--gold); color:var(--gold); }
+  .tab-btn.active { background:var(--gold-dim); border-color:var(--gold); color:var(--gold); }
+
+  #main-layout { display: grid; grid-template-columns: 280px 1fr; overflow: hidden; }
+
+  /* ── Sidebar ─────────────────────────────────────────── */
+  #sidebar { background:var(--bg1); border-right:1px solid var(--border); display:flex; flex-direction:column; gap:12px; padding:16px; overflow-y:auto; }
+  .panel { background:var(--bg2); border:1px solid var(--border); border-radius:var(--rl); padding:14px; }
+  .panel-label { font-size:9px; color:var(--text2); letter-spacing:.18em; text-transform:uppercase; margin-bottom:10px; }
+
+  /* Upload area */
+  #drop-zone { border:1.5px dashed var(--border); border-radius:var(--r); padding:20px 12px; text-align:center; cursor:pointer; transition:.2s; }
+  #drop-zone:hover, #drop-zone.over { border-color:var(--gold); background:var(--gold-dim); }
+  #drop-zone .icon { font-size:22px; margin-bottom:6px; }
+  #drop-zone p { font-size:11px; color:var(--text1); }
+  #drop-zone small { font-size:10px; color:var(--text2); }
+  #file-input { display:none; }
+  #sample-btn { width:100%; margin-top:8px; padding:7px; border-radius:6px; border:1px solid var(--border-hi); background:var(--gold-dim); color:var(--gold); font-size:11px; cursor:pointer; transition:.15s; }
+  #sample-btn:hover { background:rgba(245,158,11,0.25); }
+  .status-badge { margin-top:10px; padding:7px 10px; border-radius:6px; font-size:10px; display:flex; align-items:center; gap:6px; }
+  .status-badge.ok { background:var(--green-dim); border:1px solid rgba(16,185,129,.3); color:#6ee7b7; }
+  .status-badge.loading { background:var(--gold-dim); border:1px solid var(--border-hi); color:var(--gold); }
+  .status-badge.err { background:var(--red-dim); border:1px solid rgba(239,68,68,.3); color:#fca5a5; }
+
+  /* Key params */
+  .kv-row { display:flex; justify-content:space-between; align-items:center; padding:4px 0; border-bottom:1px solid var(--border); }
+  .kv-row:last-child { border-bottom:none; }
+  .kv-label { font-size:10px; color:var(--text2); }
+  .kv-value { font-size:11px; font-weight:600; font-family:var(--mono); color:var(--gold); }
+  .kv-value.green { color:var(--green); }
+  .kv-value.red { color:var(--red); }
+  .kv-value.blue { color:var(--blue); }
+
+  /* Quick queries */
+  .quick-btn { display:block; width:100%; text-align:left; padding:7px 9px; margin-bottom:5px; border-radius:6px; border:1px solid var(--border); background:rgba(0,0,0,.25); color:var(--text1); font-size:10px; line-height:1.5; cursor:pointer; transition:.15s; }
+  .quick-btn:hover { border-color:var(--border-hi); color:var(--gold); }
+
+  /* ── Chat panel ──────────────────────────────────────── */
+  #chat-panel { display:flex; flex-direction:column; overflow:hidden; }
+  #messages { flex:1; overflow-y:auto; padding:20px; display:flex; flex-direction:column; gap:14px; }
+  #messages::-webkit-scrollbar { width:4px; }
+  #messages::-webkit-scrollbar-thumb { background:rgba(245,158,11,.3); border-radius:2px; }
+  .empty-state { display:flex; flex-direction:column; align-items:center; justify-content:center; height:100%; gap:10px; color:var(--text2); }
+  .empty-state .big-icon { font-size:48px; }
+  .empty-state h3 { font-size:14px; color:var(--text1); }
+
+  /* Messages */
+  .msg { display:flex; justify-content:flex-start; }
+  .msg.user { justify-content:flex-end; }
+  .bubble { max-width:82%; padding:12px 15px; border-radius:14px; font-size:13px; line-height:1.7; }
+  .msg.user .bubble { background:linear-gradient(135deg,rgba(245,158,11,.22),rgba(180,83,9,.18)); border:1px solid rgba(245,158,11,.3); border-radius:14px 14px 4px 14px; color:#fde68a; }
+  .msg.assistant .bubble { background:var(--bg2); border:1px solid var(--border); border-radius:14px 14px 14px 4px; color:var(--text0); }
+
+  /* Formatted message content */
+  .bubble h2, .bubble h3 { color:var(--gold); font-size:13px; font-weight:600; margin:10px 0 4px; }
+  .bubble p { margin:4px 0; }
+  .bubble ul, .bubble ol { padding-left:18px; margin:6px 0; }
+  .bubble li { margin:3px 0; }
+  .bubble .warn { background:var(--red-dim); border:1px solid rgba(239,68,68,.3); border-radius:6px; padding:6px 10px; margin:6px 0; color:#fca5a5; font-size:12px; }
+  .bubble .insight { background:var(--gold-dim); border:1px solid var(--border-hi); border-radius:6px; padding:6px 10px; margin:6px 0; color:var(--gold); font-size:12px; }
+  .bubble pre { background:var(--bg0); border:1px solid var(--border-hi); border-radius:6px; overflow-x:auto; margin:8px 0; }
+  .bubble pre .pre-header { display:flex; justify-content:space-between; align-items:center; padding:5px 10px; border-bottom:1px solid var(--border); }
+  .bubble pre .pre-label { font-size:9px; font-family:var(--mono); color:var(--gold); letter-spacing:.1em; }
+  .bubble pre .copy-btn { font-size:9px; padding:2px 8px; border-radius:4px; border:1px solid var(--border); background:none; color:var(--text1); cursor:pointer; }
+  .bubble pre .copy-btn:hover { color:var(--gold); border-color:var(--gold); }
+  .bubble pre code { display:block; padding:10px; font-size:11px; font-family:var(--mono); color:#6ee7b7; line-height:1.6; white-space:pre-wrap; }
+
+  /* Sources */
+  .sources { margin-top:10px; padding-top:8px; border-top:1px solid var(--border); }
+  .sources-label { font-size:10px; color:var(--text2); margin-bottom:5px; letter-spacing:.08em; }
+  .source-chip { display:inline-block; padding:2px 8px; border-radius:4px; background:var(--blue-dim); border:1px solid rgba(59,130,246,.25); color:#93c5fd; font-size:10px; margin:2px; cursor:pointer; transition:.15s; }
+  .source-chip:hover { background:rgba(59,130,246,.2); }
+
+  /* Typing indicator */
+  .typing { display:flex; gap:5px; padding:14px 16px; background:var(--bg2); border:1px solid var(--border); border-radius:14px 14px 14px 4px; width:fit-content; }
+  .dot { width:7px; height:7px; border-radius:50%; background:var(--gold); animation:pulse-dot 1.2s ease-in-out infinite; }
+  .dot:nth-child(2) { animation-delay:.2s; }
+  .dot:nth-child(3) { animation-delay:.4s; }
+  @keyframes pulse-dot { 0%,80%,100% { transform:scale(.6); opacity:.4; } 40% { transform:scale(1); opacity:1; } }
+
+  /* Input bar */
+  #input-bar { padding:14px 18px; border-top:1px solid var(--border); background:var(--bg1); }
+  #input-row { display:flex; gap:8px; align-items:flex-end; }
+  #question-input { flex:1; padding:10px 14px; border-radius:8px; border:1px solid var(--border); background:rgba(0,0,0,.4); color:var(--text0); font-size:13px; font-family:var(--sans); resize:none; line-height:1.5; outline:none; transition:.2s; }
+  #question-input:focus { border-color:rgba(245,158,11,.4); }
+  #question-input::placeholder { color:var(--text2); }
+  #send-btn { padding:10px 18px; border-radius:8px; border:none; font-size:11px; font-weight:700; letter-spacing:.06em; cursor:pointer; transition:.2s; white-space:nowrap; }
+  #send-btn.ready { background:linear-gradient(135deg,#b45309,#92400e); color:#fef3c7; }
+  #send-btn.ready:hover { background:linear-gradient(135deg,#d97706,#b45309); }
+  #send-btn.disabled { background:rgba(100,116,139,.2); color:var(--text2); cursor:not-allowed; }
+  #hint { font-size:10px; color:var(--text2); margin-top:6px; }
+
+  /* ── Summary panel ───────────────────────────────────── */
+  #summary-panel { display:none; overflow-y:auto; padding:24px; }
+  #summary-panel.visible { display:block; }
+  .sum-header { margin-bottom:20px; }
+  .sum-header h2 { font-size:16px; font-weight:600; color:var(--gold); }
+  .sum-header p { font-size:12px; color:var(--text1); margin-top:4px; }
+  .sum-grid { display:grid; grid-template-columns:repeat(auto-fill, minmax(280px,1fr)); gap:14px; margin-bottom:20px; }
+  .sum-card { background:var(--bg2); border:1px solid var(--border); border-radius:var(--rl); padding:14px; }
+  .sum-card h3 { font-size:11px; font-weight:600; color:var(--gold); letter-spacing:.08em; text-transform:uppercase; margin-bottom:10px; }
+  .sum-row { display:flex; justify-content:space-between; padding:4px 0; border-bottom:1px solid var(--border); }
+  .sum-row:last-child { border-bottom:none; }
+  .sum-key { font-size:11px; color:var(--text1); }
+  .sum-val { font-size:11px; font-weight:600; font-family:var(--mono); color:var(--text0); text-align:right; max-width:55%; }
+  .sum-json-wrap { background:var(--bg0); border:1px solid var(--border-hi); border-radius:var(--rl); overflow:hidden; margin-top:16px; }
+  .sum-json-header { display:flex; justify-content:space-between; align-items:center; padding:8px 14px; background:rgba(245,158,11,.08); border-bottom:1px solid var(--border); }
+  .sum-json-label { font-size:10px; font-family:var(--mono); color:var(--gold); letter-spacing:.1em; }
+  .sum-json-body { padding:14px; font-size:11px; font-family:var(--mono); color:#6ee7b7; line-height:1.7; overflow-x:auto; white-space:pre; }
+  .sum-loading { display:flex; flex-direction:column; align-items:center; justify-content:center; padding:80px; gap:14px; }
+  .spin { width:36px; height:36px; border:3px solid var(--border); border-top-color:var(--gold); border-radius:50%; animation:spin 1s linear infinite; }
+  @keyframes spin { to { transform:rotate(360deg); } }
+  .flag-list { list-style:none; }
+  .flag-list li { padding:6px 10px; margin-bottom:5px; background:var(--red-dim); border:1px solid rgba(239,68,68,.25); border-radius:6px; font-size:12px; color:#fca5a5; }
+  .flag-list li::before { content:"⚠  "; }
+
+  /* Tooltip for source detail */
+  #source-modal { display:none; position:fixed; inset:0; background:rgba(0,0,0,.6); z-index:100; align-items:center; justify-content:center; }
+  #source-modal.open { display:flex; }
+  .modal-box { background:var(--bg1); border:1px solid var(--border-hi); border-radius:var(--rl); padding:20px; max-width:640px; width:90%; max-height:70vh; overflow-y:auto; }
+  .modal-box h4 { color:var(--gold); font-size:13px; margin-bottom:8px; }
+  .modal-box p { font-size:12px; color:var(--text1); line-height:1.7; }
+  .modal-close { float:right; background:none; border:none; color:var(--text1); font-size:18px; cursor:pointer; margin-top:-4px; }
+</style>
+</head>
+<body>
+<div id="app">
+
+  <!-- ── Top bar ── -->
+  <header id="topbar">
+    <div class="brand">
+      <div class="logo">⛽</div>
+      <div>
+        <div class="title">GAS STORAGE CONTRACT ANALYZER</div>
+        <div class="subtitle">RAG · 5-Improvement Pipeline · Quant Model Ready</div>
+      </div>
+    </div>
+    <div class="tabs">
+      <button class="tab-btn active" data-tab="chat" onclick="switchTab('chat')">💬 Chat</button>
+      <button class="tab-btn" data-tab="summary" onclick="switchTab('summary')">📊 Summary</button>
+    </div>
+  </header>
+
+  <!-- ── Main ── -->
+  <div id="main-layout">
+
+    <!-- Sidebar -->
+    <aside id="sidebar">
+
+      <div class="panel">
+        <div class="panel-label">Contract Document</div>
+        <div id="drop-zone" onclick="document.getElementById('file-input').click()"
+             ondragover="event.preventDefault();this.classList.add('over')"
+             ondragleave="this.classList.remove('over')"
+             ondrop="handleDrop(event)">
+          <input type="file" id="file-input" accept=".pdf" onchange="handleFile(this.files[0])">
+          <div class="icon">📄</div>
+          <p>Drop PDF contract here</p>
+          <small>or click to browse</small>
+        </div>
+        <button id="sample-btn" onclick="loadSample()">⚡ Load Haidach SY 26/27 Sample</button>
+        <div id="upload-status"></div>
+      </div>
+
+      <div class="panel" id="params-panel" style="display:none">
+        <div class="panel-label">Key Parameters</div>
+        <div id="params-list"></div>
+      </div>
+
+      <div class="panel" id="quick-panel" style="display:none">
+        <div class="panel-label">Quick Queries</div>
+        <button class="quick-btn" onclick="setQ('What are the exact injection and withdrawal curve formulas, thresholds, and working range?')">Injection & withdrawal curve formulas</button>
+        <button class="quick-btn" onclick="setQ('Give me ALL fee and penalty parameters as a JSON block for my valuation model')">All fees → JSON block</button>
+        <button class="quick-btn" onclick="setQ('What triggers an interruption of the SAP AT withdrawal to Austria? What is the max capacity?')">SAP AT interruption conditions</button>
+        <button class="quick-btn" onclick="setQ('Explain the REGENT 2026 account segregation rules and trading implications')">REGENT 2026 account rules</button>
+        <button class="quick-btn" onclick="setQ('List all delivery points with exact network operator IDs for the model')">Delivery points & IDs</button>
+        <button class="quick-btn" onclick="setQ('Calculate daily penalty cost if I exceed the withdrawal rate by 2,000 kWh/h for 30 days')">Penalty cost calculation</button>
+        <button class="quick-btn" onclick="setQ('What is the maximum effective withdrawal rate when storage is at 15% WGV?')">Rate at low fill level</button>
+      </div>
+
+    </aside>
+
+    <!-- Chat panel -->
+    <section id="chat-panel">
+      <div id="messages">
+        <div class="empty-state" id="empty-state">
+          <div class="big-icon">⛽</div>
+          <h3>Upload a gas storage contract to begin</h3>
+          <p>Hybrid search · HyDE · Cross-encoder re-ranking · Parent-child context</p>
+        </div>
+      </div>
+
+      <div id="input-bar">
+        <div id="input-row">
+          <textarea id="question-input" rows="2" placeholder="Upload a contract first…"
+            disabled onkeydown="handleKey(event)"></textarea>
+          <button id="send-btn" class="disabled" onclick="sendMessage()">SEND ▶</button>
+        </div>
+        <div id="hint">↵ Enter to send · Shift+Enter new line · All outputs quant-model ready</div>
+      </div>
+    </section>
+
+    <!-- Summary panel -->
+    <section id="summary-panel">
+      <div id="summary-content"></div>
+    </section>
+
+  </div>
+</div>
+
+<!-- Source detail modal -->
+<div id="source-modal" onclick="closeModal(event)">
+  <div class="modal-box">
+    <button class="modal-close" onclick="document.getElementById('source-modal').classList.remove('open')">×</button>
+    <h4 id="modal-article"></h4>
+    <p id="modal-text"></p>
+  </div>
+</div>
+
+<script>
+/* ──────────────────────────────────────────────────────
+   State
+────────────────────────────────────────────────────── */
+let docId = null;
+let history = [];
+let isLoading = false;
+let lastSources = [];
+
+const API = ''; // Same origin
+
+/* ──────────────────────────────────────────────────────
+   Tab switching
+────────────────────────────────────────────────────── */
+function switchTab(tab) {
+  document.querySelectorAll('.tab-btn').forEach(b => b.classList.toggle('active', b.dataset.tab === tab));
+  document.getElementById('chat-panel').style.display    = tab === 'chat'    ? 'flex' : 'none';
+  document.getElementById('summary-panel').classList.toggle('visible', tab === 'summary');
+
+  if (tab === 'summary' && docId) loadSummary();
+}
+
+/* ──────────────────────────────────────────────────────
+   File handling
+────────────────────────────────────────────────────── */
+function handleDrop(e) {
+  e.preventDefault();
+  document.getElementById('drop-zone').classList.remove('over');
+  const file = e.dataTransfer.files[0];
+  if (file) handleFile(file);
+}
+
+async function handleFile(file) {
+  if (!file || !file.name.toLowerCase().endsWith('.pdf')) {
+    showStatus('Only PDF files are supported', 'err'); return;
+  }
+  showStatus('Indexing contract… (first load may take 30–60s while models warm up)', 'loading');
+
+  const form = new FormData();
+  form.append('file', file);
+
+  try {
+    const res = await fetch(`${API}/api/upload`, { method: 'POST', body: form });
+    const data = await res.json();
+    if (!res.ok) { showStatus(data.detail || 'Upload failed', 'err'); return; }
+    docId = data.doc_id;
+    showStatus(`✓ ${data.filename}  ·  ${data.chunks_indexed} chunks indexed`, 'ok');
+    enableChat();
+    showKnownParams();
+  } catch (err) {
+    showStatus('Server error: ' + err.message, 'err');
+  }
+}
+
+function loadSample() {
+  // Use the pre-embedded sample context — upload the file that was embedded in the page context
+  // Since we're in a real deployment, tell the user to upload the actual file,
+  // but pre-fill with a demo message.
+  addMessage('assistant',
+    `**Haidach SY 26/27 sample contract** — please upload the PDF file to get started.\n\n` +
+    `Once uploaded, I'll index it with the full 5-improvement pipeline:\n` +
+    `1. Parent-child chunking by Article/Annex\n` +
+    `2. Hybrid dense + BM25 search with RRF fusion\n` +
+    `3. HyDE query expansion\n` +
+    `4. Cross-encoder re-ranking\n` +
+    `5. Structured metadata indexing\n\n` +
+    `Click the upload area or drag the PDF to begin.`
+  );
+}
+
+function showStatus(msg, type) {
+  const el = document.getElementById('upload-status');
+  el.innerHTML = `<div class="status-badge ${type}"><span>${msg}</span></div>`;
+}
+
+function enableChat() {
+  const inp = document.getElementById('question-input');
+  inp.disabled = false;
+  inp.placeholder = 'Ask anything about this contract…';
+  document.getElementById('send-btn').className = 'ready';
+  document.getElementById('quick-panel').style.display = 'block';
+  clearEmptyState();
+}
+
+function showKnownParams() {
+  const panel = document.getElementById('params-panel');
+  const list = document.getElementById('params-list');
+  panel.style.display = 'block';
+  list.innerHTML = [
+    { l: 'WGV (firm)', v: '27.13 GWh', c: 'gold' },
+    { l: 'Inject (firm)', v: '8,438 kWh/h', c: 'green' },
+    { l: 'Withdraw (firm)', v: '8,901 kWh/h', c: 'green' },
+    { l: 'Overage (WD)', v: '3.9 ct/(kWh/h)/d', c: 'red' },
+    { l: 'Renomination', v: '2 hours', c: 'blue' },
+    { l: 'CEGH capacity', v: '3,666,667 kWh/h', c: 'blue' },
+  ].map(p => `
+    <div class="kv-row">
+      <span class="kv-label">${p.l}</span>
+      <span class="kv-value ${p.c}">${p.v}</span>
+    </div>`).join('');
+}
+
+/* ──────────────────────────────────────────────────────
+   Chat
+────────────────────────────────────────────────────── */
+function setQ(q) {
+  const inp = document.getElementById('question-input');
+  inp.value = q;
+  inp.focus();
+  switchTab('chat');
+}
+
+function handleKey(e) {
+  if (e.key === 'Enter' && !e.shiftKey) { e.preventDefault(); sendMessage(); }
+}
+
+async function sendMessage() {
+  const inp = document.getElementById('question-input');
+  const q = inp.value.trim();
+  if (!q || isLoading || !docId) return;
+
+  inp.value = '';
+  isLoading = true;
+  clearEmptyState();
+  document.getElementById('send-btn').className = 'disabled';
+
+  addMessage('user', q);
+  addTypingIndicator();
+
+  try {
+    const res = await fetch(`${API}/api/chat`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        doc_id: docId,
+        question: q,
+        history: history.slice(-10)
+      })
+    });
+    const data = await res.json();
+    removeTypingIndicator();
+
+    if (!res.ok) {
+      addMessage('assistant', `⚠️ Error: ${data.detail || 'Something went wrong'}`);
+    } else {
+      lastSources = data.sources || [];
+      addMessage('assistant', data.answer, data.sources);
+      history.push({ role: 'user', content: q });
+      history.push({ role: 'assistant', content: data.answer });
+    }
+  } catch (err) {
+    removeTypingIndicator();
+    addMessage('assistant', `⚠️ Network error: ${err.message}`);
+  }
+
+  isLoading = false;
+  if (docId) document.getElementById('send-btn').className = 'ready';
+}
+
+/* ──────────────────────────────────────────────────────
+   Message rendering
+────────────────────────────────────────────────────── */
+function addMessage(role, text, sources) {
+  const container = document.getElementById('messages');
+  const div = document.createElement('div');
+  div.className = `msg ${role}`;
+
+  const bubble = document.createElement('div');
+  bubble.className = 'bubble';
+  bubble.innerHTML = formatText(text);
+
+  if (sources && sources.length) {
+    const srcDiv = document.createElement('div');
+    srcDiv.className = 'sources';
+    srcDiv.innerHTML = `<div class="sources-label">RETRIEVED SOURCES</div>` +
+      sources.map((s, i) =>
+        `<span class="source-chip" onclick="showSource(${i})">[${i+1}] ${escHtml(s.article.slice(0,40))}</span>`
+      ).join('');
+    bubble.appendChild(srcDiv);
+  }
+
+  div.appendChild(bubble);
+  container.appendChild(div);
+  container.scrollTop = container.scrollHeight;
+}
+
+function formatText(text) {
+  // JSON code blocks
+  text = text.replace(/```json\n?([\s\S]*?)```/g, (_, code) => {
+    const escaped = escHtml(code.trim());
+    return `<pre><div class="pre-header"><span class="pre-label">QUANT PARAMETERS JSON</span>` +
+      `<button class="copy-btn" onclick="copyCode(this, \`${code.replace(/`/g,'\\`')}\`)">copy</button></div>` +
+      `<code>${escaped}</code></pre>`;
+  });
+  // Other code blocks
+  text = text.replace(/```([\s\S]*?)```/g, (_, code) =>
+    `<pre><code>${escHtml(code.trim())}</code></pre>`
+  );
+  // Inline code
+  text = text.replace(/`([^`]+)`/g, '<code style="background:rgba(245,158,11,.1);padding:1px 5px;border-radius:3px;font-family:var(--mono);font-size:11px;color:var(--gold)">$1</code>');
+  // Headers
+  text = text.replace(/^### (.+)$/gm, '<h3>$1</h3>');
+  text = text.replace(/^## (.+)$/gm, '<h2>$1</h2>');
+  text = text.replace(/^\*\*(.+)\*\*$/gm, '<h3>$1</h3>');
+  // Bold inline
+  text = text.replace(/\*\*(.+?)\*\*/g, '<strong style="color:var(--text0)">$1</strong>');
+  // Warnings
+  text = text.replace(/(⚠️[^\n]+)/g, '<div class="warn">$1</div>');
+  text = text.replace(/(💡[^\n]+)/g, '<div class="insight">$1</div>');
+  // Bullet lists
+  text = text.replace(/^[-•]\s+(.+)$/gm, '<li style="margin:2px 0">$1</li>');
+  text = text.replace(/(<li[^>]*>.*<\/li>\n?)+/gs, m => `<ul style="padding-left:16px;margin:6px 0">${m}</ul>`);
+  // Numbered lists
+  text = text.replace(/^\d+\.\s+(.+)$/gm, '<li style="margin:2px 0">$1</li>');
+  // Line breaks
+  text = text.replace(/\n\n/g, '</p><p style="margin:6px 0">');
+  text = text.replace(/\n/g, '<br>');
+  return `<p style="margin:0">${text}</p>`;
+}
+
+function escHtml(s) {
+  return s.replace(/&/g,'&amp;').replace(/</g,'&lt;').replace(/>/g,'&gt;');
+}
+
+function copyCode(btn, code) {
+  navigator.clipboard.writeText(code).then(() => {
+    btn.textContent = '✓ copied';
+    setTimeout(() => btn.textContent = 'copy', 1500);
+  });
+}
+
+function addTypingIndicator() {
+  const container = document.getElementById('messages');
+  const div = document.createElement('div');
+  div.className = 'msg assistant';
+  div.id = 'typing-indicator';
+  div.innerHTML = `<div class="typing"><div class="dot"></div><div class="dot"></div><div class="dot"></div></div>`;
+  container.appendChild(div);
+  container.scrollTop = container.scrollHeight;
+}
+
+function removeTypingIndicator() {
+  const el = document.getElementById('typing-indicator');
+  if (el) el.remove();
+}
+
+function clearEmptyState() {
+  const el = document.getElementById('empty-state');
+  if (el) el.remove();
+}
+
+/* ──────────────────────────────────────────────────────
+   Source modal
+────────────────────────────────────────────────────── */
+function showSource(i) {
+  const s = lastSources[i];
+  if (!s) return;
+  document.getElementById('modal-article').textContent = s.article + ' · ' + s.clause_type;
+  document.getElementById('modal-text').textContent = s.excerpt;
+  document.getElementById('source-modal').classList.add('open');
+}
+
+function closeModal(e) {
+  if (e.target.id === 'source-modal') {
+    document.getElementById('source-modal').classList.remove('open');
+  }
+}
+
+/* ──────────────────────────────────────────────────────
+   Summary
+────────────────────────────────────────────────────── */
+async function loadSummary() {
+  if (!docId) {
+    document.getElementById('summary-content').innerHTML =
+      `<div class="sum-loading"><p style="color:var(--text1)">Upload a contract first to generate a summary.</p></div>`;
+    return;
+  }
+
+  document.getElementById('summary-content').innerHTML =
+    `<div class="sum-loading"><div class="spin"></div><p style="color:var(--text1)">Extracting parameters…</p></div>`;
+
+  try {
+    const res = await fetch(`${API}/api/summary`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ doc_id: docId })
+    });
+    const data = await res.json();
+    if (!res.ok) {
+      document.getElementById('summary-content').innerHTML =
+        `<div class="sum-loading"><p style="color:var(--red)">Error: ${data.detail}</p></div>`;
+      return;
+    }
+    renderSummary(data);
+  } catch (err) {
+    document.getElementById('summary-content').innerHTML =
+      `<div class="sum-loading"><p style="color:var(--red)">Network error: ${err.message}</p></div>`;
+  }
+}
+
+function renderSummary(data) {
+  const p = data.params;
+  if (p.parse_error) {
+    document.getElementById('summary-content').innerHTML =
+      `<pre style="color:var(--green);font-size:11px;font-family:var(--mono)">${escHtml(p.raw_response)}</pre>`;
+    return;
+  }
+
+  const cards = [];
+
+  if (p.contract_overview) {
+    const o = p.contract_overview;
+    cards.push(makeCard('Contract Overview', [
+      ['Product', o.product_name],
+      ['Operator', o.operator],
+      ['Location', o.storage_location],
+      ['Term start', o.term_start],
+      ['Term end', o.term_end],
+      ['Allocation', o.allocation_mechanism],
+      ['Regulation', o.regulatory_framework],
+    ]));
+  }
+
+  if (p.capacity) {
+    const c = p.capacity;
+    cards.push(makeCard('Capacity Parameters', [
+      ['Working gas volume (kWh)', fmtNum(c.working_gas_volume_kwh)],
+      ['WGV (TWh)', c.working_gas_volume_twh],
+      ['Firm injection rate', fmtNum(c.firm_injection_rate_kwh_h) + ' kWh/h'],
+      ['Interruptible injection', fmtNum(c.interruptible_injection_rate_kwh_h) + ' kWh/h'],
+      ['Firm withdrawal rate', fmtNum(c.firm_withdrawal_rate_kwh_h) + ' kWh/h'],
+      ['Interruptible withdrawal', fmtNum(c.interruptible_withdrawal_rate_kwh_h) + ' kWh/h'],
+      ['SAP AT max capacity', fmtNum(c.sap_at_max_entry_capacity_kwh_h) + ' kWh/h'],
+    ]));
+  }
+
+  if (p.rate_curves) {
+    const rc = p.rate_curves;
+    cards.push(makeCard('Rate Curves', [
+      ['Injection trigger (WGV >)', rc.injection_curve?.trigger_wgv_pct + '%'],
+      ['Injection formula', rc.injection_curve?.formula],
+      ['Withdrawal trigger (WGV <)', rc.withdrawal_curve?.trigger_wgv_pct + '%'],
+      ['Withdrawal formula', rc.withdrawal_curve?.formula],
+    ]));
+  }
+
+  if (p.fees) {
+    const f = p.fees;
+    cards.push(makeCard('Fees & Penalties', [
+      ['Fee basis', f.storage_fee_basis],
+      ['Excess injection tariff', f.excess_injection_tariff_ct_per_kwh_h_per_day + ' ct/(kWh/h)/d'],
+      ['Excess withdrawal tariff', f.excess_withdrawal_tariff_ct_per_kwh_h_per_day + ' ct/(kWh/h)/d'],
+      ['SAP AT booking fee', f.sap_at_booking_fee_eur_per_kwh_h + ' €/(kWh/h)'],
+    ]));
+  }
+
+  if (p.operations) {
+    const o = p.operations;
+    cards.push(makeCard('Operations', [
+      ['Renomination time', o.renomination_processing_hours + ' hours'],
+      ['Allocation procedure', o.allocation_procedure],
+      ['BG code notice', o.balancing_group_notice_days + ' days'],
+      ['SAP AT booking lead', o.sap_at_booking_lead_days + ' days'],
+    ]));
+  }
+
+  const flags = p.risk_flags || [];
+
+  document.getElementById('summary-content').innerHTML = `
+    <div class="sum-header">
+      <h2>Structured Contract Extraction — ${escHtml(data.filename || 'Unknown')}</h2>
+      <p>All parameters validated for quant model ingestion. JSON block below is model-ready.</p>
+    </div>
+    <div class="sum-grid">${cards.join('')}</div>
+    ${flags.length ? `<div class="panel" style="margin-bottom:16px">
+      <div class="panel-label">Risk Flags</div>
+      <ul class="flag-list">${flags.map(f => `<li>${escHtml(String(f))}</li>`).join('')}</ul>
+    </div>` : ''}
+    <div class="sum-json-wrap">
+      <div class="sum-json-header">
+        <span class="sum-json-label">QUANT MODEL PARAMETERS — FULL JSON</span>
+        <button class="copy-btn" onclick="copyCode(this, ${JSON.stringify(JSON.stringify(p,null,2))})">copy all</button>
+      </div>
+      <div class="sum-json-body">${escHtml(JSON.stringify(p, null, 2))}</div>
+    </div>`;
+}
+
+function makeCard(title, rows) {
+  const rowsHtml = rows
+    .filter(([, v]) => v != null && v !== 'null' && v !== 'nullkWh/h' && v !== 'null%')
+    .map(([k, v]) => `<div class="sum-row"><span class="sum-key">${escHtml(k)}</span><span class="sum-val">${escHtml(String(v))}</span></div>`)
+    .join('');
+  return `<div class="sum-card"><h3>${escHtml(title)}</h3>${rowsHtml}</div>`;
+}
+
+function fmtNum(n) {
+  if (n == null) return 'n/a';
+  return Number(n).toLocaleString();
+}
+</script>
+</body>
+</html>

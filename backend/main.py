@@ -117,6 +117,16 @@ async def chat(req: ChatRequest):
     return {"answer": answer, "sources": sources}
 
 
+@app.get("/api/session-facts/{doc_id}")
+async def session_facts(doc_id: str):
+    """Return all contract facts confirmed during this session — quant model export."""
+    rag = get_rag()
+    if not rag.document_indexed(doc_id):
+        raise HTTPException(status_code=404, detail="Document not found.")
+    facts = rag.get_session_facts(doc_id)
+    return {"doc_id": doc_id, "confirmed_facts": facts, "count": len(facts)}
+
+
 @app.post("/api/summary")
 async def summary(req: SummaryRequest):
     """Extract all structured quantitative parameters from the contract."""

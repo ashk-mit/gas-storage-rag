@@ -3,108 +3,121 @@
 Production RAG chatbot for European gas storage contracts.
 Accessible via any browser on your office network at `http://<server-ip>:8000`.
 
-## What's built in
+## 10-improvement pipeline
 
-| Improvement | Component | Location |
+### Batch 1 — original
+
+| # | Improvement | Location |
 |---|---|---|
-| Parent-child chunking | `DocumentProcessor._create_parent_child_chunks()` | `document_processor.py` |
-| Hybrid search BM25 + dense + RRF | `RAGEngine._rrf_fusion()` | `rag_engine.py` |
-| HyDE query expansion | `RAGEngine._hyde_generate()` | `rag_engine.py` |
-| Cross-encoder re-ranking | `RAGEngine._rerank()` | `rag_engine.py` |
-| Structured metadata indexing | ChromaDB metadata + JSON extraction | `rag_engine.py` |
+| 1 | Parent-child chunking by Article/Annex | `document_processor.py` |
+| 2 | Hybrid search: BGE dense + BM25 sparse + RRF fusion | `rag_engine.py` |
+| 3 | HyDE query expansion (Claude Haiku) | `rag_engine._hyde_generate()` |
+| 4 | Cross-encoder re-ranking (ms-marco-MiniLM-L-6-v2) | `rag_engine._rerank()` |
+| 5 | Structured metadata indexing + typed JSON extraction | `rag_engine.extract_structured_params()` |
+
+### Batch 2 — new (this release)
+
+| # | Improvement | Location |
+|---|---|---|
+| 6 | Multi-query expansion — 3 paraphrases merged via RRF | `rag_engine._multi_query()` |
+| 7 | Lost-in-middle fix — best chunks at context edges | `rag_engine._lost_in_middle_order()` |
+| 8 | Entity memory / contract facts cache | `ContractFactsCache` class |
+| 9 | Contextual compression — strip boilerplate per chunk | `rag_engine._compress_chunk()` |
+| 10 | REGENT version-aware retrieval — prefer 2026 over 2021 | `rag_engine._version_boost()` |
+
+## Full query pipeline (per request)
+
+```
+User question
+      |
+      |-> 1. HyDE -----------> hypothetical contract clause (Haiku)
+      |
+      |-> 2. Multi-query -----> 3 paraphrases with different vocabulary (Haiku)
+      |
+      |-> 3. Hybrid search ---> dense(HyDE) + dense(paraphrases) + BM25(question)
+      |
+      |-> 4. RRF fusion ------> merge all result lists by reciprocal rank
+      |
+      |-> 5. Version boost ---> +30% score for REGENT 2026 on regulatory queries
+      |
+      |-> 6. Parent fetch ----> swap child snippets -> full Article/Annex texts
+      |
+      |-> 7. Cross-encoder ---> joint query+passage re-ranking, keep top 6
+      |
+      |-> 8. Compression -----> Haiku strips boilerplate, keeps numbers/formulas
+      |
+      |-> 9. Lost-in-middle --> reorder: best chunks at position [0] and [-1]
+      |
+      |-> 10. Entity memory --> inject confirmed session facts into context
+      |
+      +-> 11. Generation -----> Claude Sonnet -> answer + QUANT PARAMS JSON block
+                |
+                +-> 12. Cache update -- Haiku extracts new facts into session dict
+```
 
 ## Prerequisites
 
-- Docker + Docker Compose installed on a server accessible from your office
+- Docker + Docker Compose
 - Anthropic API key
-- Internet access **only during the `docker-compose build` step** (models are baked into the image)
-- At runtime, the container is fully offline-capable
+- Internet required only during `docker-compose build` (ML models baked into image)
+- Fully air-gapped at runtime
 
 ## Quickstart
 
 ```bash
-# 1. Clone / copy this directory to your server
-git clone <your-repo> gas-rag && cd gas-rag
-
-# 2. Set your API key
+git clone https://github.com/ashk-mit/gas-storage-rag
+cd gas-storage-rag
 export ANTHROPIC_API_KEY=sk-ant-...
-
-# 3. Build (downloads ~3 GB of ML models — one-time, ~10 min on first run)
-docker-compose build
-
-# 4. Start
+docker-compose build   # ~10 min first time
 docker-compose up -d
-
-# 5. Open in any browser on your network
 open http://localhost:8000
-# Or from another machine:  http://<server-ip>:8000
 ```
 
-## Usage
+## API endpoints
 
-1. **Upload** a gas storage contract PDF (drag & drop or click)
-2. **Wait** for indexing (~5–15 seconds depending on contract length)
-3. **Chat** — ask any question; use Quick Queries for common extractions
-4. **Summary** tab — click to extract all quantitative parameters as structured JSON
+| Method | Path | Description |
+|---|---|---|
+| GET | /api/health | Health check |
+| POST | /api/upload | Upload and index a PDF contract |
+| POST | /api/chat | Query via full 10-improvement pipeline |
+| POST | /api/summary | Extract all structured parameters as typed JSON |
+| GET | /api/session-facts/{doc_id} | Export confirmed session facts for quant model |
 
-## How the RAG pipeline works
+## Entity memory — quant model integration
 
+After a conversation session, call the session-facts endpoint to get all
+confirmed parameters as clean JSON ready for Monte Carlo model ingestion:
+
+```bash
+curl http://localhost:8000/api/session-facts/<doc_id>
 ```
-User question
-      │
-      ▼
-  1. HyDE ──► Generate hypothetical contract clause (Claude Haiku)
-      │
-      ▼
-  2. Hybrid Search
-     ├── Dense search on HyDE hypothesis (embedding similarity)
-     ├── Dense search on original question
-     └── BM25 keyword search on original question
-      │
-      ▼
-  3. RRF Fusion ──► Merge all three result lists by reciprocal rank
-      │
-      ▼
-  4. Parent fetch ──► Swap child snippets → full Article/Annex context
-      │
-      ▼
-  5. Cross-encoder ──► Re-rank top-20 candidates; keep top-5
-      │
-      ▼
-  6. Claude Sonnet ──► Generate answer with quant params JSON block
+
+Response:
+```json
+{
+  "doc_id": "abc123",
+  "confirmed_facts": {
+    "firm_injection_rate_kwh_h": "8438 kWh/h",
+    "firm_withdrawal_rate_kwh_h": "8901 kWh/h",
+    "working_gas_volume_kwh": "27130912 kWh",
+    "excess_withdrawal_tariff": "3.9 ct/(kWh/h)/d"
+  },
+  "count": 4
+}
 ```
 
 ## Configuration
 
 | Env variable | Default | Description |
 |---|---|---|
-| `ANTHROPIC_API_KEY` | required | Your Anthropic API key |
-| `CHROMA_PATH` | `/data/chroma` | ChromaDB persistence path |
-| `EMBED_MODEL` | `BAAI/bge-small-en-v1.5` | Sentence-transformer model |
-| `RERANK_MODEL` | `cross-encoder/ms-marco-MiniLM-L-6-v2` | Cross-encoder model |
+| ANTHROPIC_API_KEY | required | Anthropic API key |
+| CHROMA_PATH | /data/chroma | ChromaDB persistence path |
+| EMBED_MODEL | BAAI/bge-small-en-v1.5 | Sentence-transformer model |
+| RERANK_MODEL | cross-encoder/ms-marco-MiniLM-L-6-v2 | Cross-encoder model |
 
-## Upgrading embedding model
+## Notes
 
-For higher accuracy at the cost of more RAM/CPU:
-
-```bash
-# In docker-compose.yml, add to environment:
-EMBED_MODEL=BAAI/bge-large-en-v1.5
-```
-
-Note: `bge-large` requires ~1.3 GB RAM vs ~130 MB for `bge-small`.
-
-## Extending to a contract portfolio
-
-1. Each uploaded PDF gets its own ChromaDB collection (`doc_{hash}`)
-2. Add a `/api/documents` endpoint listing all indexed `doc_id`s
-3. Add a selector in the UI to switch between contracts
-4. For cross-contract queries, implement a meta-retriever that queries multiple collections and re-ranks across them
-
-## Notes on first startup
-
-The first request after `docker-compose up` loads the ML models into memory (~2–4 seconds).
-Subsequent requests are fast (~1–3 seconds total including LLM call).
-
-ChromaDB data persists in the `chroma_data` Docker volume — re-uploading the same PDF is
-detected by MD5 hash and skips re-indexing.
+- ChromaDB data persists in the chroma_data Docker volume across restarts
+- Same PDF (detected by MD5) skips re-indexing on re-upload
+- REGENT version tagging happens at ingestion — older contracts automatically
+  de-prioritised on regulatory queries once REGENT 2026 contracts are indexed
